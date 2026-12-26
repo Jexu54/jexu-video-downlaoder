@@ -1,0 +1,230 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Write the app
+        run: |
+          mkdir -p app/src/main/java/com/jexu/downloader
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "JexuDownloader"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.9.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.1.21" apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g
+          android.useAndroidX=true
+          EOF
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.jexu.downloader"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.jexu.downloader"
+                  minSdk = 24
+                  targetSdk = 29
+                  versionCode = 1
+                  versionName = "1.0"
+                  ndk { abiFilters += "arm64-v8a" }
+              }
+              packaging { jniLibs { useLegacyPackaging = true } }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+              implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+              <application
+                  android:label="Jexu Downloader"
+                  android:icon="@android:drawable/stat_sys_download_done"
+                  android:extractNativeLibs="true"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|uiMode|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/jexu/downloader/MainActivity.kt <<'EOF'
+          package com.jexu.downloader
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.os.Bundle
+          import android.os.Environment
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import com.yausername.ffmpeg.FFmpeg
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLRequest
+          import java.io.File
+          import kotlin.concurrent.thread
+
+          class MainActivity : Activity() {
+              private lateinit var input: EditText
+              private lateinit var status: TextView
+              private lateinit var download: Button
+              private lateinit var update: Button
+              private var ready = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  input = EditText(this).apply { hint = "Paste YouTube or Instagram link" }
+                  download = Button(this).apply { text = "Download"; setOnClickListener { startDownload() } }
+                  update = Button(this).apply { text = "Update engine"; setOnClickListener { updateEngine() } }
+                  status = TextView(this).apply { text = "Starting..."; setTextIsSelectable(true) }
+                  setContentView(LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(48, 96, 48, 48)
+                      addView(input)
+                      addView(download)
+                      addView(update)
+                      addView(status)
+                  })
+                  setBusy(true)
+                  readShared(intent)
+                  if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+                  }
+                  thread {
+                      try {
+                          YoutubeDL.getInstance().init(applicationContext)
+                          FFmpeg.getInstance().init(applicationContext)
+                          ready = true
+                          show("Ready. If YouTube fails, tap Update engine.")
+                      } catch (e: Exception) {
+                          show("Setup failed: ${e.message}")
+                      }
+                      runOnUiThread { setBusy(false) }
+                  }
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  readShared(intent)
+              }
+
+              private fun readShared(intent: Intent) {
+                  val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+                  input.setText(findUrl(text) ?: text)
+              }
+
+              private fun findUrl(text: String): String? = Regex("https?://\\S+").find(text)?.value
+
+              private fun show(message: String) = runOnUiThread { status.text = message }
+
+              private fun setBusy(busy: Boolean) {
+                  download.isEnabled = !busy && ready
+                  update.isEnabled = !busy && ready
+                  if (busy) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+              }
+
+              private fun startDownload() {
+                  val url = findUrl(input.text.toString())
+                  if (url == null) {
+                      status.text = "Paste a link first"
+                      return
+                  }
+                  setBusy(true)
+                  status.text = "Fetching..."
+                  thread {
+                      try {
+                          val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "JexuDownloader")
+                          dir.mkdirs()
+                          val request = YoutubeDLRequest(url)
+                          request.addOption("--no-playlist")
+                          request.addOption("--no-mtime")
+                          request.addOption("-S", "res:1080,ext:mp4:m4a")
+                          request.addOption("--merge-output-format", "mp4")
+                          request.addOption("-o", dir.absolutePath + "/%(title).80B [%(id)s].%(ext)s")
+                          YoutubeDL.getInstance().execute(request) { progress, _, _ ->
+                              if (progress >= 0) show("Downloading ${progress.toInt()}%")
+                          }
+                          show("Saved in Downloads/JexuDownloader")
+                      } catch (e: Exception) {
+                          show("Failed: ${e.message}")
+                      }
+                      runOnUiThread { setBusy(false) }
+                  }
+              }
+
+              private fun updateEngine() {
+                  setBusy(true)
+                  status.text = "Updating..."
+                  thread {
+                      try {
+                          YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.STABLE)
+                          show("Engine is up to date")
+                      } catch (e: Exception) {
+                          show("Update failed: ${e.message}")
+                      }
+                      runOnUiThread { setBusy(false) }
+                  }
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk jexu-downloader.apk
+          gh release create "build-${{ github.run_number }}" jexu-downloader.apk --title "Build ${{ github.run_number }}" --notes "Personal build" --target "${{ github.sha }}"
