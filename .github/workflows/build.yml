@@ -50,7 +50,7 @@ jobs:
                   applicationId = "com.jexu.downloader"
                   minSdk = 24
                   targetSdk = 29
-                  versionCode = 3
+                  versionCode = 4
                   versionName = "1.0"
                   ndk { abiFilters += "arm64-v8a" }
               }
@@ -100,6 +100,7 @@ jobs:
 
           import android.Manifest
           import android.app.Activity
+          import android.content.ClipboardManager
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.media.MediaScannerConnection
@@ -129,10 +130,12 @@ jobs:
                   download = Button(this).apply { text = "Download"; setOnClickListener { startDownload() } }
                   update = Button(this).apply { text = "Update engine"; setOnClickListener { updateEngine() } }
                   status = TextView(this).apply { text = "Starting..."; setTextIsSelectable(true) }
+                  val paste = Button(this).apply { text = "Paste link from clipboard"; setOnClickListener { pasteLink() } }
                   setContentView(LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setPadding(48, 96, 48, 48)
                       addView(input)
+                      addView(paste)
                       addView(download)
                       addView(update)
                       addView(status)
@@ -176,6 +179,19 @@ jobs:
               }
 
               private fun findUrl(text: String): String? = Regex("https?://\\S+").find(text)?.value
+
+              private fun pasteLink() {
+                  val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                  val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                  val url = findUrl(text)
+                  if (url == null) {
+                      status.text = "No link in clipboard"
+                  } else {
+                      input.setText(url)
+                      status.text = "Link pasted. Tap Download."
+                  }
+              }
+
 
               private fun show(message: String) = runOnUiThread { status.text = message }
 
