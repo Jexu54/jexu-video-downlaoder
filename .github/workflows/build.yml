@@ -50,7 +50,7 @@ jobs:
                   applicationId = "com.jexu.downloader"
                   minSdk = 24
                   targetSdk = 29
-                  versionCode = 1
+                  versionCode = 2
                   versionName = "1.0"
                   ndk { abiFilters += "arm64-v8a" }
               }
@@ -102,6 +102,7 @@ jobs:
           import android.app.Activity
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.media.MediaScannerConnection
           import android.os.Bundle
           import android.os.Environment
           import android.view.WindowManager
@@ -185,7 +186,7 @@ jobs:
                   status.text = "Fetching..."
                   thread {
                       try {
-                          val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "JexuDownloader")
+                          val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "JexuDownloader")
                           dir.mkdirs()
                           val request = YoutubeDLRequest(url)
                           request.addOption("--no-playlist")
@@ -196,7 +197,9 @@ jobs:
                           YoutubeDL.getInstance().execute(request) { progress, _, _ ->
                               if (progress >= 0) show("Downloading ${progress.toInt()}%")
                           }
-                          show("Saved in Downloads/JexuDownloader")
+                          val files = dir.listFiles()?.map { it.absolutePath }?.toTypedArray() ?: emptyArray()
+                  if (files.isNotEmpty()) MediaScannerConnection.scanFile(applicationContext, files, null, null)
+                  show("Saved to your gallery (JexuDownloader album)")
                       } catch (e: Exception) {
                           show("Failed: ${e.message}")
                       }
